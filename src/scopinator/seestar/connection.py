@@ -2,7 +2,7 @@
 
 import asyncio
 from asyncio import StreamReader, StreamWriter, IncompleteReadError
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Optional
 import random
 
@@ -38,6 +38,11 @@ class SeestarConnection(BaseModel, arbitrary_types_allowed=True):
     _last_reboot_time: float = 0.0
     _reconnect_lock: asyncio.Lock | None = None
     _reconnect_in_progress: bool = False
+    # Awaited after every successful open (first connect and each reconnect),
+    # before the connection is marked usable. Used for verification negotiation.
+    _post_open_callback: Optional[
+        Callable[[StreamReader, StreamWriter], Awaitable[None]]
+    ] = None
 
     def __str__(self) -> str:
         return f"{self.host}:{self.port}"
@@ -53,6 +58,9 @@ class SeestarConnection(BaseModel, arbitrary_types_allowed=True):
         read_timeout: float = 30.0,
         write_timeout: float = 10.0,
         should_reconnect_callback: Optional[Callable[[], bool]] = None,
+        post_open_callback: Optional[
+            Callable[[StreamReader, StreamWriter], Awaitable[None]]
+        ] = None,
         **kwargs,
     ):
         super().__init__(
@@ -66,6 +74,7 @@ class SeestarConnection(BaseModel, arbitrary_types_allowed=True):
         )
         # Initialize the lock after super().__init__
         self._reconnect_lock = asyncio.Lock()
+        self._post_open_callback = post_open_callback
 
     async def open(self):
         """Open connection with Seestar."""
@@ -74,6 +83,13 @@ class SeestarConnection(BaseModel, arbitrary_types_allowed=True):
                 asyncio.open_connection(self.host, self.port),
                 timeout=self.connection_timeout,
             )
+            if self._post_open_callback is not None:
+                try:
+                    await self._post_open_callback(self.reader, self.writer)
+                except BaseException:
+                    # Never leave a half-negotiated socket behind.
+                    await self.close()
+                    raise
             self._is_connected = True
             self._reconnect_attempts = 0
             self._last_reconnect_log = 0.0

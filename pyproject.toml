@@ -28,6 +28,7 @@ dependencies = [
     "pillow",
     "aiohttp>=3.8.0",
     "pyyaml>=6.0",
+    "cryptography>=50.0.2",
 ]
 
 [project.optional-dependencies]

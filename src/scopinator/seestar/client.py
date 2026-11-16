@@ -2,6 +2,7 @@ import asyncio
 import collections
 import itertools
 import json
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -49,6 +50,12 @@ from scopinator.seestar.commands.simple import (
     PiIsVerified,
     BalanceSensorInfo,
     GetDeviceStateResponse,
+)
+from scopinator.seestar.auth import (
+    INTEROP_PEM_ENV,
+    InteropKey,
+    Verification,
+    negotiate,
 )
 from scopinator.seestar.connection import SeestarConnection
 from scopinator.seestar.events import (
@@ -191,6 +198,11 @@ class SeestarClient(BaseModel, arbitrary_types_allowed=True):
     # Verify injection configuration (newer firmware requires "verify" param)
     verify_injection: bool = True
 
+    # Verification handshake (firmware 9.x). Negotiated per connection (and
+    # again on every reconnect); None until the first connection is open.
+    verification_mode: Verification | None = None
+    _interop_key_obj: Any = None
+
     # Timeout configuration
     connection_timeout: float = 10.0
     read_timeout: float = 30.0
@@ -213,7 +225,15 @@ class SeestarClient(BaseModel, arbitrary_types_allowed=True):
         connection_timeout: float = 10.0,
         read_timeout: float = 30.0,
         write_timeout: float = 10.0,
+        interop_key: str | os.PathLike[str] | None = None,
     ):
+        """`interop_key` is a PEM string or a path to a PEM file used to sign the
+        firmware 9.x verification challenge. When unset, the path in the
+        SEESTAR_INTEROP_PEM environment variable is used if present."""
+        if interop_key is None:
+            interop_key = os.environ.get(INTEROP_PEM_ENV) or None
+        # Load eagerly so a bad key fails at construction, not mid-connect.
+        loaded_key = InteropKey.load(interop_key) if interop_key is not None else None
         # Create an EventBus if none provided
         if event_bus is None:
             from scopinator.util.eventbus import EventBus
@@ -238,7 +258,9 @@ class SeestarClient(BaseModel, arbitrary_types_allowed=True):
             read_timeout=read_timeout,
             write_timeout=write_timeout,
             should_reconnect_callback=self._should_attempt_reconnection,
+            post_open_callback=self._negotiate_verification,
         )
+        self._interop_key_obj = loaded_key
 
     async def _reader(self):
         """Background task that continuously reads messages and handles them."""
@@ -782,9 +804,30 @@ class SeestarClient(BaseModel, arbitrary_types_allowed=True):
                     return firmware_ver_int
         return 0
 
+    async def _negotiate_verification(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        """Negotiate verification on a freshly opened socket.
+
+        The connection calls this on every open (connect and reconnect), before
+        anything else is written to the socket.
+        """
+        self.verification_mode = None
+        if not self.verify_injection and self._interop_key_obj is None:
+            return
+        mode, deferred = await negotiate(reader, writer, self._interop_key_obj)
+        self.verification_mode = mode
+        if deferred:
+            logging.debug(f"Dropped {len(deferred)} message(s) seen during handshake")
+        logging.info(f"Verification negotiated for {self}: {mode.value}")
+
     def _should_inject_verify(self) -> bool:
         if not self.verify_injection:
             return False
+        if self.verification_mode is Verification.HANDSHAKE:
+            return False
+        if self.verification_mode is Verification.MARKER:
+            return True
         firmware_ver_int = self._get_firmware_ver_int()
         return firmware_ver_int == 0 or firmware_ver_int > 2582
 
