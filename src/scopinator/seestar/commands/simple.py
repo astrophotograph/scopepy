@@ -35,10 +35,14 @@ class TestConnection(BaseCommand):
     method: Literal["test_connection"] = "test_connection"
 
 
-class GetAnnotatedResult(BaseCommand):  # xxx is there an issue?
-    """Get the annotated result from the Seestar."""
+class GetAnnotateResult(BaseCommand):
+    """Get the annotate result from the Seestar.
 
-    method: Literal["get_annotated_result"] = "get_annotated_result"
+    The device method is ``get_annotate_result``; ``get_annotated_result``
+    answers 103 "method not found" on firmware 6.70 and 9.75.
+    """
+
+    method: Literal["get_annotate_result"] = "get_annotate_result"
 
 
 class GetCameraInfo(BaseCommand):
@@ -88,12 +92,6 @@ class GetSolveResult(BaseCommand):
     """Get the solve result from the Seestar."""
 
     method: Literal["get_solve_result"] = "get_solve_result"
-
-
-class GetStackSetting(BaseCommand):
-    """Get the stack setting from the Seestar."""
-
-    method: Literal["get_stack_setting"] = "get_stack_setting"
 
 
 class GetStackInfo(BaseCommand):

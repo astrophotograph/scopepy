@@ -1922,15 +1922,21 @@ def stack_setting(ctx, host, port, as_json):
         return
 
     from scopinator.seestar.client import SeestarClient
-    from scopinator.seestar.commands.simple import GetStackSetting
+    from scopinator.seestar.commands.simple import GetSetting
 
     async def get_stack_setting():
         client = SeestarClient(host=host, port=port)
         try:
             await client.connect()
-            response = await client.send_and_recv(GetStackSetting())
+            # get_stack_setting does not exist on the device; the stack
+            # settings are the "stack" member of get_setting.
+            response = await client.send_and_recv(GetSetting())
             if response and response.result:
-                settings = response.result
+                settings = (
+                    response.result.get("stack", {})
+                    if isinstance(response.result, dict)
+                    else {}
+                )
 
                 # Output as JSON if requested
                 if as_json:
@@ -2549,9 +2555,22 @@ def monitor(
                 if len(coords) == 2:
                     ra = float(coords[0].strip())
                     dec = float(coords[1].strip())
-                    from scopinator.seestar.commands.parameterized import GotoTarget
+                    from scopinator.seestar.commands.parameterized import (
+                        IscopeStartView,
+                        IscopeStartViewParams,
+                    )
 
-                    response = await client.send_and_recv(GotoTarget(ra=ra, dec=dec))
+                    # The CLI takes RA in degrees; the device wants hours.
+                    response = await client.send_and_recv(
+                        IscopeStartView(
+                            params=IscopeStartViewParams(
+                                mode="star",
+                                target_ra_dec=(ra / 15.0, dec),
+                                target_name=f"RA={ra}, Dec={dec}",
+                                lp_filter=False,
+                            )
+                        )
+                    )
                     click.echo(f"   ✅ Goto RA={ra}, Dec={dec} initiated")
                 else:
                     click.echo("   ❌ Invalid goto format. Use: goto:RA,DEC")

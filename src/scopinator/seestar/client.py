@@ -36,8 +36,6 @@ from scopinator.seestar.commands.settings import (
     PiSetTimeParameter,
     SetSetting,
     SettingParameters,
-    SetStackSetting,
-    SetStackSettingParameters,
 )
 from scopinator.seestar.commands.simple import (
     GetTime,
@@ -1285,10 +1283,12 @@ class SeestarClient(BaseModel, arbitrary_types_allowed=True):
         # }))
 
         await self.send_and_recv(
-            SetStackSetting(
-                params=SetStackSettingParameters(
-                    save_discrete_ok_frame=True,
-                    save_discrete_frame=True,
+            SetSetting(
+                params=SettingParameters(
+                    stack={
+                        "save_discrete_ok_frame": True,
+                        "save_discrete_frame": True,
+                    }
                 )
             )
         )

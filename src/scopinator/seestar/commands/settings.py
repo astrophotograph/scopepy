@@ -94,17 +94,3 @@ class SetSequenceSetting(BaseCommand):
 
     method: Literal["set_sequence_setting"] = "set_sequence_setting"
     params: list[SequenceSettingParameters]
-
-
-class SetStackSettingParameters(BaseModel):
-    """Parameters for the SetStackSetting command."""
-
-    save_discrete_ok_frame: Optional[bool]
-    save_discrete_frame: Optional[bool]
-
-
-class SetStackSetting(BaseCommand):
-    """Set the stack setting from the Seestar."""
-
-    method: Literal["set_stack_setting"] = "set_stack_setting"
-    params: SetStackSettingParameters
