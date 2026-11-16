@@ -36,6 +36,10 @@ from scopinator.seestar.commands.settings import (
     PiSetTimeParameter,
     SetSetting,
     SettingParameters,
+    SettingOutcome,
+    SettingResult,
+    UNEXPECTED_PARAM_CODE,
+    setting_matches,
 )
 from scopinator.seestar.commands.simple import (
     GetTime,
@@ -48,6 +52,7 @@ from scopinator.seestar.commands.simple import (
     PiIsVerified,
     BalanceSensorInfo,
     GetDeviceStateResponse,
+    GetSetting,
 )
 from scopinator.seestar.auth import (
     INTEROP_PEM_ENV,
@@ -996,6 +1001,84 @@ class SeestarClient(BaseModel, arbitrary_types_allowed=True):
                         f"Error while processing {data} from {self}: {response}"
                     )
                     return None
+
+    async def set_setting(
+        self, params: SettingParameters | dict[str, Any]
+    ) -> list[SettingResult]:
+        """Apply settings and report what happened to each member.
+
+        When no ``verify`` marker is sent (verified socket, or marker off) the
+        request goes out unmarked, and code 0 means every member was applied.
+
+        When the marker is appended the firmware applies the members but
+        answers 109 "unexpected param" because of the marker. Each member is
+        then sent in its own request, and a 109 is resolved by reading
+        ``get_setting`` back: a matching value is APPLIED, anything else
+        UNCONFIRMED. Other error codes are REJECTED.
+        """
+        if isinstance(params, SettingParameters):
+            members = params.model_dump(mode="json", exclude_none=True)
+        else:
+            members = {k: v for k, v in params.items() if v is not None}
+        if not members:
+            return []
+
+        if not self._should_inject_verify():
+            response = await self.send_and_recv(
+                SetSetting(params=SettingParameters(**members))
+            )
+            if response is None or response.code == 0:
+                return [
+                    SettingResult(key=k, outcome=SettingOutcome.APPLIED)
+                    for k in members
+                ]
+            return [
+                SettingResult(
+                    key=k,
+                    outcome=SettingOutcome.REJECTED,
+                    code=response.code,
+                    message=response.error,
+                )
+                for k in members
+            ]
+
+        results: list[SettingResult] = []
+        for key, value in members.items():
+            response = await self.send_and_recv(
+                SetSetting(params=SettingParameters(**{key: value}))
+            )
+            if response is None or response.code == 0:
+                results.append(SettingResult(key=key, outcome=SettingOutcome.APPLIED))
+                continue
+            outcome = (
+                SettingOutcome.UNCONFIRMED
+                if response.code == UNEXPECTED_PARAM_CODE
+                else SettingOutcome.REJECTED
+            )
+            results.append(
+                SettingResult(
+                    key=key,
+                    outcome=outcome,
+                    code=response.code,
+                    message=response.error,
+                )
+            )
+
+        if any(r.outcome is SettingOutcome.UNCONFIRMED for r in results):
+            current_resp = await self.send_and_recv(GetSetting())
+            current = (
+                current_resp.result
+                if current_resp is not None and isinstance(current_resp.result, dict)
+                else {}
+            )
+            for r in results:
+                if (
+                    r.outcome is SettingOutcome.UNCONFIRMED
+                    and r.key in current
+                    and setting_matches(current[r.key], members[r.key])
+                ):
+                    r.outcome = SettingOutcome.APPLIED
+        return results
 
     async def update_current_coords(self) -> bool:
         """Update telescope position and balance sensor.

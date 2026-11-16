@@ -1,3 +1,4 @@
+from enum import Enum
 from typing import Literal, Optional, Any
 
 from pydantic import BaseModel
@@ -81,6 +82,50 @@ class SetSetting(BaseCommand):
 
     method: Literal["set_setting"] = "set_setting"
     params: SettingParameters | None = None
+
+
+UNEXPECTED_PARAM_CODE = 109
+
+
+class SettingOutcome(str, Enum):
+    """What happened to one member of a set_setting call."""
+
+    APPLIED = "applied"
+    # 109 "unexpected param" that a get_setting read-back could not confirm.
+    # Only arises when the verify marker is sent, which itself draws a 109.
+    UNCONFIRMED = "unconfirmed"
+    REJECTED = "rejected"
+
+
+class SettingResult(BaseModel):
+    """Outcome for one member of a set_setting call."""
+
+    key: str
+    outcome: SettingOutcome
+    code: int | None = None
+    message: str | None = None
+
+    @property
+    def is_applied(self) -> bool:
+        return self.outcome is SettingOutcome.APPLIED
+
+
+def setting_matches(actual: Any, expected: Any) -> bool:
+    """True if a value read back agrees with the value that was set.
+
+    Objects need only contain the expected members; numbers compare by value;
+    a boolean matches a number by truthiness (the firmware takes either).
+    """
+    if isinstance(expected, dict):
+        return isinstance(actual, dict) and all(
+            k in actual and setting_matches(actual[k], v) for k, v in expected.items()
+        )
+    numeric = (int, float, bool)
+    if isinstance(actual, numeric) and isinstance(expected, numeric):
+        if isinstance(actual, bool) or isinstance(expected, bool):
+            return bool(actual) == bool(expected)
+        return actual == expected
+    return actual == expected
 
 
 class SequenceSettingParameters(BaseModel):
