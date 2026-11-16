@@ -848,9 +848,7 @@ class SeestarClient(BaseModel, arbitrary_types_allowed=True):
                 if existing_params[-1] == "verify":
                     return data
 
-            if data.get("method") == "set_wheel_position" and isinstance(
-                existing_params, list
-            ):
+            if isinstance(existing_params, list):
                 data["params"] = existing_params + ["verify"]
             else:
                 data["params"] = [existing_params, "verify"]

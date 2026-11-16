@@ -222,16 +222,31 @@ class TestTransformMessageForVerify:
         result = client._transform_message_for_verify(data)
         assert result["params"].count("verify") == 1
 
-    def test_list_params_other_method_wraps(self, client):
+    def test_list_params_other_method_appends(self, client):
         data = {"method": "other_method", "params": [42]}
         result = client._transform_message_for_verify(data)
-        assert result["params"] == [[42], "verify"]
+        assert result["params"] == [42, "verify"]
+
+    def test_list_of_object_params_appends(self, client):
+        """pi_set_time / set_sequence_setting: marker follows the object."""
+        obj = {"group_name": "g"}
+        for method in ("pi_set_time", "set_sequence_setting"):
+            result = client._transform_message_for_verify(
+                {"method": method, "params": [obj]}
+            )
+            assert result["params"] == [obj, "verify"]
+
+    def test_tuple_style_params_flat(self, client):
+        for method in ("scope_sync", "set_control_value"):
+            result = client._transform_message_for_verify(
+                {"method": method, "params": ["gain", 80]}
+            )
+            assert result["params"] == ["gain", 80, "verify"]
 
     def test_empty_list_params_adds_verify(self, client):
         data = {"method": "test", "params": []}
         result = client._transform_message_for_verify(data)
-        # Empty list: no "verify" at end, wraps as [[], "verify"]
-        assert "verify" in result["params"]
+        assert result["params"] == ["verify"]
 
 
 # ---------------------------------------------------------------------------
