@@ -6,7 +6,7 @@ import os
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import TypeVar, Literal, Any
+from typing import Callable, TypeVar, Literal, Any
 
 import pydash
 
@@ -201,6 +201,15 @@ class SeestarClient(BaseModel, arbitrary_types_allowed=True):
     # Verify injection configuration (newer firmware requires "verify" param)
     verify_injection: bool = True
 
+    # Opt-in: send pi_set_time right after connecting. A device whose clock was
+    # never set (S30 fw 9.75 read 2020) accepts a goto and then does not slew.
+    # Off by default because it is a write to the device. By default the local
+    # time and local zone name are sent (a non-empty time_zone replaces the
+    # device's zone, so UTC would change the zone the official app shows).
+    # `clock_provider` overrides what is sent; it is called at each connect.
+    sync_clock: bool = False
+    clock_provider: Callable[[], PiSetTimeParameter] | None = None
+
     # Verification handshake (firmware 9.x). Negotiated per connection (and
     # again on every reconnect); None until the first connection is open.
     verification_mode: Verification | None = None
@@ -229,6 +238,8 @@ class SeestarClient(BaseModel, arbitrary_types_allowed=True):
         read_timeout: float = 30.0,
         write_timeout: float = 10.0,
         interop_key: str | os.PathLike[str] | None = None,
+        sync_clock: bool = False,
+        clock_provider: Callable[[], PiSetTimeParameter] | None = None,
     ):
         """`interop_key` is a PEM string or a path to a PEM file used to sign the
         firmware 9.x verification challenge. When unset, the path in the
@@ -252,6 +263,8 @@ class SeestarClient(BaseModel, arbitrary_types_allowed=True):
             connection_timeout=connection_timeout,
             read_timeout=read_timeout,
             write_timeout=write_timeout,
+            sync_clock=sync_clock,
+            clock_provider=clock_provider,
         )
 
         self.connection = SeestarConnection(
@@ -701,6 +714,8 @@ class SeestarClient(BaseModel, arbitrary_types_allowed=True):
         self.view_refresh_task = asyncio.create_task(self._view_refresher())
         self.connection_monitor_task = asyncio.create_task(self._connection_monitor())
 
+        await self._sync_clock_if_enabled()
+
         # Upon connect, grab current status
 
         try:
@@ -728,6 +743,38 @@ class SeestarClient(BaseModel, arbitrary_types_allowed=True):
         self._process_current_coords(response)
 
         logging.info(f"Connected to {self}")
+
+    @staticmethod
+    def local_time_parameter() -> PiSetTimeParameter:
+        """This computer's local time with its local zone name."""
+        if tzlocal:
+            tz_name = tzlocal.get_localzone_name()
+            tz = tzlocal.get_localzone()
+        else:
+            import time
+
+            tz_name = time.tzname[0]
+            tz = None
+        now = datetime.now(tz)
+        return PiSetTimeParameter(
+            year=now.year,
+            mon=now.month,
+            day=now.day,
+            hour=now.hour,
+            min=now.minute,
+            sec=now.second,
+            time_zone=tz_name,
+        )
+
+    async def _sync_clock_if_enabled(self) -> None:
+        """Send pi_set_time when sync_clock is on. Never fails the connect."""
+        if not self.sync_clock:
+            return
+        provider = self.clock_provider or self.local_time_parameter
+        try:
+            await self.send_and_recv(PiSetTime(params=[provider()]))
+        except (asyncio.TimeoutError, ConnectionError) as e:
+            logging.warning(f"Clock sync failed for {self}: {e}")
 
     async def disconnect(self):
         """Disconnect from Seestar."""
